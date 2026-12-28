@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ASCII Bouquet 3D — Full Bloom</title>
 <style>
   html, body {
@@ -14,23 +15,61 @@
     max-width: 100vw;
     max-height: 100vh;
   }
+
+  /* ===== Надпись внизу ===== */
+  #love {
+    position: fixed;
+    left: 50%;
+    bottom: clamp(16px, 3.5vh, 44px);
+    transform: translateX(-50%);
+    font-family: 'Consolas', 'Menlo', 'Courier New', monospace;
+    font-weight: 700;
+    font-size: clamp(14px, 2.5vw, 32px);
+    letter-spacing: 0.34em;
+    text-indent: 0.34em;          /* компенсация letter-spacing для центровки */
+    color: #ffe6ee;
+    text-shadow:
+      0 0 6px  #ff5577,
+      0 0 18px #ff3366,
+      0 0 38px #ff88aa,
+      0 0 72px rgba(255, 85, 119, .55);
+    animation: lovePulse 2.8s ease-in-out infinite;
+    pointer-events: none;
+    user-select: none;
+    white-space: nowrap;
+    z-index: 50;
+  }
+  @keyframes lovePulse {
+    0%, 100% { opacity: .72; transform: translateX(-50%) scale(1); }
+    50%      { opacity: 1;   transform: translateX(-50%) scale(1.05); }
+  }
 </style>
 </head>
 <body>
+
 <audio id="bg-music" loop preload="auto">
-<source src="music.mp3" type="audio/mpeg">
+  <source src="music.mp3" type="audio/mpeg">
 </audio>
+
 <canvas id="c"></canvas>
+
+<div id="love">Я ТЕБЯ ЛЮБЛЮ</div>
+
+<button id="music-toggle" style="position:fixed; bottom:20px; right:20px; z-index:100; padding:10px 16px; background:#ff5577; color:#fff; border:none; border-radius:8px; font-size:14px; cursor:pointer;">
+  🔇 Включить звук
+</button>
+
 <script>
 'use strict';
 
-const W = 100, H = 60;
-const CW = 8, CH = 12;
+/* ===== Разрешение сетки: было 100×60, стало 130×78 ===== */
+const W = 130, H = 78;
+const CW = 7, CH = 10;
 const CAM = { x: 0, y: 2.8, z: 13 };
-const FOCAL = 118;
+const FOCAL = 154;   /* масштабировано вместе с W (118 * 130/100) */
 
 const canvas = document.getElementById('c');
-canvas.width = W * CW;
+canvas.width  = W * CW;
 canvas.height = H * CH;
 const ctx = canvas.getContext('2d', { alpha: false });
 ctx.font = `bold 10px 'Consolas', 'Menlo', 'Courier New', monospace`;
@@ -38,45 +77,52 @@ ctx.textAlign = 'center';
 ctx.textBaseline = 'middle';
 
 const bgGrad = ctx.createRadialGradient(
-  canvas.width/2, canvas.height/2, 0,
-  canvas.width/2, canvas.height/2, canvas.height*0.7
+  canvas.width / 2, canvas.height / 2, 0,
+  canvas.width / 2, canvas.height / 2, canvas.height * 0.7
 );
-bgGrad.addColorStop(0, '#0d1b2a');
+bgGrad.addColorStop(0,    '#0d1b2a');
 bgGrad.addColorStop(0.55, '#050d16');
-bgGrad.addColorStop(1, '#000000');
+bgGrad.addColorStop(1,    '#000000');
 
-// ===== Static point cloud =====
+/* ===== Статичное облако точек ===== */
 const pts = [];
+
+/* Ветер предвычисляем один раз при добавлении точки — экономит Math.sin в кадре */
 function add(x, y, z, ch, col) {
-  pts.push({ x, y, z, ch, col });
+  let amp = 0, ph = 0;
+  if (y > 0.8) {
+    amp = Math.min(1, (y - 0.8) / 3.5) * 0.12;
+    ph  = y * 0.5 + x * 0.4;
+  }
+  pts.push({ x, y, z, ch, col, amp, ph });
 }
 
-// ===== Stem (converges into a bundle at the bottom) =====
+/* ===== Стебель (сходится в пучок внизу) — детальнее ===== */
 function buildStem(x1, y1, z1) {
   const y0 = 0.5;
   const x0 = x1 * 0.10 + (Math.random() - 0.5) * 0.06;
   const z0 = z1 * 0.10 + (Math.random() - 0.5) * 0.06;
-  const steps = 32;
+  const steps = 52;
   const bend = 0.14 + Math.random() * 0.10;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const x = x0 + (x1 - x0) * t;
     const z = z0 + (z1 - z0) * t;
     const y = y0 + (y1 - y0) * t + bend * Math.sin(t * Math.PI);
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2;
-      add(x + 0.024 * Math.cos(a), y, z + 0.024 * Math.sin(a),
-          k < 4 ? '|' : ':', '#2aa044');
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      add(x + 0.026 * Math.cos(a), y, z + 0.026 * Math.sin(a),
+          k < 6 ? '|' : ':', '#2aa044');
     }
   }
 }
 
-// ===== Leaf (with droop for volume) =====
+/* ===== Лист (с провисанием для объёма) — детальнее ===== */
 function buildLeaf(x, y, z, angle, size, tilt) {
   const cosA = Math.cos(angle), sinA = Math.sin(angle);
   const tz = tilt || 0;
-  for (let s = 0; s <= 1.001; s += 0.09) {
-    for (let t = -1; t <= 1.001; t += 0.20) {
+  for (let s = 0; s <= 1.001; s += 0.055) {
+    for (let t = -1; t <= 1.001; t += 0.13) {
       const width = size * 0.32 * Math.sin(Math.PI * s);
       const lx = s * size;
       const lz = t * width;
@@ -90,9 +136,9 @@ function buildLeaf(x, y, z, angle, size, tilt) {
   }
 }
 
-// ===== Daisy (20 petals, finer sampling, droop) =====
+/* ===== Ромашка (20 лепестков, мелкий шаг сэмплирования) ===== */
 function buildDaisy(cx, cy, cz, size) {
-  const centers = Math.round(140 * size / 0.6);
+  const centers = Math.round(240 * size / 0.6);
   for (let i = 0; i < centers; i++) {
     const u = Math.random(), v = Math.random();
     const theta = 2 * Math.PI * u;
@@ -109,8 +155,8 @@ function buildDaisy(cx, cy, cz, size) {
     const dirX = Math.cos(theta), dirZ = Math.sin(theta);
     const perpX = -dirZ, perpZ = dirX;
     const L = 0.60 * size;
-    for (let s = 0.05; s <= 1.001; s += 0.08) {
-      for (let t = -1; t <= 1.001; t += 0.20) {
+    for (let s = 0.05; s <= 1.001; s += 0.06) {
+      for (let t = -1; t <= 1.001; t += 0.14) {
         const w = 0.15 * size * Math.sin(Math.PI * Math.pow(s, 0.7));
         const r = s * L;
         const ch = s < 0.35 ? '*' : (s < 0.75 ? '#' : '@');
@@ -125,9 +171,9 @@ function buildDaisy(cx, cy, cz, size) {
   }
 }
 
-// ===== Rose (up to 8 layers, dense, 3D ruffle) =====
+/* ===== Роза (до 8 слоёв, плотно, 3D-гофре) — детальнее ===== */
 function buildRose(cx, cy, cz, size) {
-  const centerCount = Math.round(180 * size / 0.9);
+  const centerCount = Math.round(300 * size / 0.9);
   for (let i = 0; i < centerCount; i++) {
     const u = Math.random(), v = Math.random();
     const theta = 2 * Math.PI * u;
@@ -149,8 +195,8 @@ function buildRose(cx, cy, cz, size) {
     { n: 16, r: 0.56, L: 0.96, curl: 0.49, off: 3.15 },
   ];
   const numLayers = Math.max(2, Math.min(8, Math.round(8 * size / 0.9)));
-  const sStep = size < 0.55 ? 0.15 : (size < 0.80 ? 0.12 : 0.10);
-  const tStep = size < 0.55 ? 0.30 : (size < 0.80 ? 0.25 : 0.21);
+  const sStep = size < 0.55 ? 0.12 : (size < 0.80 ? 0.10 : 0.08);
+  const tStep = size < 0.55 ? 0.24 : (size < 0.80 ? 0.20 : 0.17);
 
   for (let li = 0; li < numLayers; li++) {
     const L = layersData[li];
@@ -179,9 +225,9 @@ function buildRose(cx, cy, cz, size) {
   }
 }
 
-// ===== Tulip (finer detail) =====
+/* ===== Тюльпан (мелкая детализация) ===== */
 function buildTulip(cx, cy, cz, size) {
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 150; i++) {
     const u = Math.random(), v = Math.random();
     const theta = 2 * Math.PI * u;
     const phi = Math.acos(2 * v - 1);
@@ -200,11 +246,11 @@ function buildTulip(cx, cy, cz, size) {
     const perpX = -dirZ, perpZ = dirX;
     const Hh = (inner ? 0.68 : 0.60) * size;
     const Rr = (inner ? 0.17 : 0.22) * size;
-    for (let s = 0.02; s <= 1.001; s += 0.06) {
+    for (let s = 0.02; s <= 1.001; s += 0.045) {
       const y = cy + s * Hh;
       const rad = Rr * Math.sin(Math.PI * Math.min(1, s * 1.15));
       const width = 0.15 * size * Math.sin(Math.PI * s);
-      for (let t = -1; t <= 1.001; t += 0.20) {
+      for (let t = -1; t <= 1.001; t += 0.14) {
         const ch = s < 0.35 ? '#' : (s < 0.7 ? '@' : '*');
         const col = s < 0.35 ? '#cc2266' : (s < 0.7 ? '#ff3377' : '#ff6699');
         const ruffle = 0.015 * size * Math.sin(s * 6 + i * 2) * Math.abs(t);
@@ -217,14 +263,13 @@ function buildTulip(cx, cy, cz, size) {
   }
 }
 
-// ===== Scene composition (no vase — free bouquet) =====
-
+/* ===== Композиция сцены (без вазы — свободный букет) ===== */
 const flowers = [
-  // Hero roses
+  // Главные розы
   { x:  0.15, z:  0.10, y: 4.60, type: 'rose',  size: 0.90 },
   { x: -0.45, z: -0.35, y: 4.30, type: 'rose',  size: 0.85 },
   { x:  0.50, z: -0.55, y: 4.20, type: 'rose',  size: 0.82 },
-  // Medium roses
+  // Средние розы
   { x:  0.85, z:  0.35, y: 4.05, type: 'rose',  size: 0.78 },
   { x: -0.85, z:  0.45, y: 3.95, type: 'rose',  size: 0.75 },
   { x: -0.15, z:  0.85, y: 3.85, type: 'rose',  size: 0.78 },
@@ -232,7 +277,7 @@ const flowers = [
   { x: -1.10, z: -0.10, y: 3.75, type: 'rose',  size: 0.72 },
   { x:  0.35, z:  0.95, y: 3.80, type: 'rose',  size: 0.75 },
   { x: -0.55, z: -0.95, y: 3.65, type: 'rose',  size: 0.72 },
-  // Daisies
+  // Ромашки
   { x: -1.40, z:  0.25, y: 3.55, type: 'daisy', size: 0.58 },
   { x:  1.40, z:  0.50, y: 3.55, type: 'daisy', size: 0.58 },
   { x:  1.00, z: -0.75, y: 3.65, type: 'daisy', size: 0.56 },
@@ -245,7 +290,7 @@ const flowers = [
   { x: -0.65, z:  1.45, y: 3.25, type: 'daisy', size: 0.52 },
   { x:  1.15, z:  1.05, y: 3.30, type: 'daisy', size: 0.50 },
   { x: -1.20, z: -1.05, y: 3.20, type: 'daisy', size: 0.50 },
-  // Tulips
+  // Тюльпаны
   { x:  1.60, z:  0.45, y: 3.50, type: 'tulip', size: 0.62 },
   { x: -1.55, z:  0.50, y: 3.30, type: 'tulip', size: 0.60 },
   { x:  0.70, z:  1.15, y: 3.25, type: 'tulip', size: 0.58 },
@@ -254,7 +299,7 @@ const flowers = [
   { x:  1.35, z:  1.10, y: 3.15, type: 'tulip', size: 0.55 },
   { x:  0.15, z:  1.65, y: 3.05, type: 'tulip', size: 0.52 },
   { x: -0.15, z: -1.60, y: 3.20, type: 'tulip', size: 0.52 },
-  // Buds
+  // Бутоны
   { x:  1.85, z:  0.15, y: 3.10, type: 'rose',  size: 0.42 },
   { x: -1.85, z: -0.15, y: 3.05, type: 'rose',  size: 0.42 },
   { x:  1.50, z: -0.85, y: 3.10, type: 'rose',  size: 0.42 },
@@ -289,7 +334,7 @@ for (const f of flowers) {
   }
 }
 
-// ===== Base foliage rosette (replaces the vase) =====
+/* ===== Розетка листвы у основания (вместо вазы) ===== */
 for (let i = 0; i < 20; i++) {
   const a = (i / 20) * Math.PI * 2 + 0.15;
   const r = 0.10 + Math.random() * 0.22;
@@ -309,7 +354,7 @@ for (let i = 0; i < 14; i++) {
 
 console.log('Static points:', pts.length);
 
-// ===== Particles =====
+/* ===== Частицы ===== */
 const particles = [];
 
 function addPetal() {
@@ -359,9 +404,9 @@ function addSparkle() {
   });
 }
 
-for (let i = 0; i < 240; i++) addPetal();
-for (let i = 0; i < 280; i++) addPollen();
-for (let i = 0; i < 380; i++) addSparkle();
+for (let i = 0; i < 380; i++) addPetal();
+for (let i = 0; i < 420; i++) addPollen();
+for (let i = 0; i < 600; i++) addSparkle();
 
 console.log('Particles:', particles.length);
 
@@ -398,18 +443,12 @@ function updateParticles(t) {
   }
 }
 
-// ===== Buffers =====
+/* ===== Буферы ===== */
 const zbuf   = new Float32Array(W * H);
 const cbuf   = new Array(W * H).fill(' ');
 const colbuf = new Array(W * H).fill('#000');
 
 let angle = 0;
-
-function getWind(p, t) {
-  if (p.y < 0.8) return 0;
-  const amt = Math.min(1, (p.y - 0.8) / 3.5);
-  return Math.sin(t * 0.9 + p.y * 0.5 + p.x * 0.4) * 0.12 * amt;
-}
 
 function render(t) {
   zbuf.fill(Infinity);
@@ -418,7 +457,7 @@ function render(t) {
 
   const cosA = Math.cos(angle), sinA = Math.sin(angle);
 
-  // --- Static ---
+  /* --- Статичное облако --- */
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     let wx = p.x * cosA - p.z * sinA;
@@ -426,7 +465,7 @@ function render(t) {
     const depth = CAM.z - wz;
     if (depth < 0.5) continue;
 
-    wx += getWind(p, t);
+    if (p.amp !== 0) wx += Math.sin(t * 0.9 + p.ph) * p.amp;
 
     const sx = Math.floor(W / 2 + FOCAL * wx / depth);
     const sy = Math.floor(H / 2 - FOCAL * (p.y - CAM.y) / depth);
@@ -440,7 +479,7 @@ function render(t) {
     colbuf[idx] = p.col;
   }
 
-  // --- Particles ---
+  /* --- Частицы --- */
   for (let i = 0; i < particles.length; i++) {
     const p = particles[i];
     const wx = p.x * cosA - p.z * sinA;
@@ -474,11 +513,11 @@ function render(t) {
     colbuf[idx] = col;
   }
 
-  // --- Background ---
+  /* --- Фон --- */
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // --- Draw ---
+  /* --- Отрисовка ASCII --- */
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const idx = y * W + x;
@@ -490,7 +529,7 @@ function render(t) {
   }
 }
 
-// ===== Loop =====
+/* ===== Цикл ===== */
 let lastTime = 0;
 const startTime = performance.now();
 function loop(now) {
@@ -507,31 +546,23 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 </script>
-<button id="music-toggle" style="position:fixed; bottom:20px; right:20px; z-index:100; padding:10px 16px; background:#ff5577; color:#fff; border:none; border-radius:8px; font-size:14px; cursor:pointer;">
-  🔇 Включить звук
-</button>
 
 <script>
   const audio = document.getElementById('bg-music');
   const btn = document.getElementById('music-toggle');
   let musicStarted = false;
 
-  // Функция для запуска музыки
   function startMusic() {
     if (musicStarted) return;
     audio.play().then(() => {
       musicStarted = true;
       btn.textContent = '🔊 Выключить звук';
       btn.style.background = '#2aa044';
-    }).catch(() => {
-      // Если не удалось запустить, ничего не делаем — пользователь нажмёт ещё раз
-    });
+    }).catch(() => {});
   }
 
-  // Запуск при первом касании экрана (для мобильных устройств)
   document.body.addEventListener('touchstart', startMusic, { once: true });
 
-  // Запуск при клике на кнопку (для десктопа)
   btn.addEventListener('click', () => {
     if (!musicStarted) {
       startMusic();
