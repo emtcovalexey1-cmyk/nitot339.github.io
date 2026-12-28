@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>ASCII Bouquet 3D — Full Bloom</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; background: #000; overflow: hidden;
+    display: flex; justify-content: center; align-items: center;
+  }
+  canvas {
+    display: block;
+    image-rendering: pixelated;
+    max-width: 100vw;
+    max-height: 100vh;
+  }
+</style>
+</head>
+<body>
+<audio id="bg-music" loop preload="auto">
+<source src="music.mp3" type="audio/mpeg">
+</audio>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+
+const W = 100, H = 60;
+const CW = 8, CH = 12;
+const CAM = { x: 0, y: 2.8, z: 13 };
+const FOCAL = 118;
+
+const canvas = document.getElementById('c');
+canvas.width = W * CW;
+canvas.height = H * CH;
+const ctx = canvas.getContext('2d', { alpha: false });
+ctx.font = `bold 10px 'Consolas', 'Menlo', 'Courier New', monospace`;
+ctx.textAlign = 'center';
+ctx.textBaseline = 'middle';
+
+const bgGrad = ctx.createRadialGradient(
+  canvas.width/2, canvas.height/2, 0,
+  canvas.width/2, canvas.height/2, canvas.height*0.7
+);
+bgGrad.addColorStop(0, '#0d1b2a');
+bgGrad.addColorStop(0.55, '#050d16');
+bgGrad.addColorStop(1, '#000000');
+
+// ===== Static point cloud =====
+const pts = [];
+function add(x, y, z, ch, col) {
+  pts.push({ x, y, z, ch, col });
+}
+
+// ===== Stem (converges into a bundle at the bottom) =====
+function buildStem(x1, y1, z1) {
+  const y0 = 0.5;
+  const x0 = x1 * 0.10 + (Math.random() - 0.5) * 0.06;
+  const z0 = z1 * 0.10 + (Math.random() - 0.5) * 0.06;
+  const steps = 32;
+  const bend = 0.14 + Math.random() * 0.10;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = x0 + (x1 - x0) * t;
+    const z = z0 + (z1 - z0) * t;
+    const y = y0 + (y1 - y0) * t + bend * Math.sin(t * Math.PI);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      add(x + 0.024 * Math.cos(a), y, z + 0.024 * Math.sin(a),
+          k < 4 ? '|' : ':', '#2aa044');
+    }
+  }
+}
+
+// ===== Leaf (with droop for volume) =====
+function buildLeaf(x, y, z, angle, size, tilt) {
+  const cosA = Math.cos(angle), sinA = Math.sin(angle);
+  const tz = tilt || 0;
+  for (let s = 0; s <= 1.001; s += 0.09) {
+    for (let t = -1; t <= 1.001; t += 0.20) {
+      const width = size * 0.32 * Math.sin(Math.PI * s);
+      const lx = s * size;
+      const lz = t * width;
+      const wx = x + lx * cosA - lz * sinA;
+      const wz = z + lx * sinA + lz * cosA;
+      const wy = y + 0.09 * s - 0.14 * t * t * Math.sin(Math.PI * s)
+                 + lx * tz - 0.05 * s * s * size;
+      const col = s < 0.5 ? '#4cd45c' : '#3cc44c';
+      add(wx, wy, wz, '*', col);
+    }
+  }
+}
+
+// ===== Daisy (20 petals, finer sampling, droop) =====
+function buildDaisy(cx, cy, cz, size) {
+  const centers = Math.round(140 * size / 0.6);
+  for (let i = 0; i < centers; i++) {
+    const u = Math.random(), v = Math.random();
+    const theta = 2 * Math.PI * u;
+    const phi = Math.acos(2 * v - 1);
+    const r = 0.12 * size;
+    add(cx + r * Math.sin(phi) * Math.cos(theta),
+        cy + r * Math.cos(phi) * 0.6,
+        cz + r * Math.sin(phi) * Math.sin(theta),
+        'o', '#ffdd00');
+  }
+  const N = 20;
+  for (let p = 0; p < N; p++) {
+    const theta = (p / N) * Math.PI * 2;
+    const dirX = Math.cos(theta), dirZ = Math.sin(theta);
+    const perpX = -dirZ, perpZ = dirX;
+    const L = 0.60 * size;
+    for (let s = 0.05; s <= 1.001; s += 0.08) {
+      for (let t = -1; t <= 1.001; t += 0.20) {
+        const w = 0.15 * size * Math.sin(Math.PI * Math.pow(s, 0.7));
+        const r = s * L;
+        const ch = s < 0.35 ? '*' : (s < 0.75 ? '#' : '@');
+        const yOff = 0.05 * size * s - 0.10 * size * s * s;
+        const ruffle = 0.015 * size * Math.sin(s * 6 + p * 2.1) * Math.abs(t);
+        add(cx + dirX * r + perpX * t * w,
+            cy + yOff + ruffle * 2,
+            cz + dirZ * r + perpZ * t * w + ruffle,
+            ch, '#fff8f0');
+      }
+    }
+  }
+}
+
+// ===== Rose (up to 8 layers, dense, 3D ruffle) =====
+function buildRose(cx, cy, cz, size) {
+  const centerCount = Math.round(180 * size / 0.9);
+  for (let i = 0; i < centerCount; i++) {
+    const u = Math.random(), v = Math.random();
+    const theta = 2 * Math.PI * u;
+    const phi = Math.acos(2 * v - 1);
+    const r = 0.11 * size;
+    add(cx + r * Math.sin(phi) * Math.cos(theta),
+        cy + r * Math.cos(phi) * 0.85,
+        cz + r * Math.sin(phi) * Math.sin(theta),
+        'o', '#770011');
+  }
+  const layersData = [
+    { n: 3,  r: 0.10, L: 0.20, curl: 0.07, off: 0    },
+    { n: 4,  r: 0.15, L: 0.28, curl: 0.13, off: 0.45 },
+    { n: 6,  r: 0.20, L: 0.38, curl: 0.19, off: 0.90 },
+    { n: 8,  r: 0.26, L: 0.48, curl: 0.25, off: 1.35 },
+    { n: 10, r: 0.33, L: 0.60, curl: 0.31, off: 1.80 },
+    { n: 12, r: 0.40, L: 0.72, curl: 0.37, off: 2.25 },
+    { n: 14, r: 0.48, L: 0.84, curl: 0.43, off: 2.70 },
+    { n: 16, r: 0.56, L: 0.96, curl: 0.49, off: 3.15 },
+  ];
+  const numLayers = Math.max(2, Math.min(8, Math.round(8 * size / 0.9)));
+  const sStep = size < 0.55 ? 0.15 : (size < 0.80 ? 0.12 : 0.10);
+  const tStep = size < 0.55 ? 0.30 : (size < 0.80 ? 0.25 : 0.21);
+
+  for (let li = 0; li < numLayers; li++) {
+    const L = layersData[li];
+    const LL = L.L * size, RR = L.r * size, curl = L.curl * size;
+    for (let p = 0; p < L.n; p++) {
+      const theta = (p / L.n) * Math.PI * 2 + L.off;
+      const dirX = Math.cos(theta), dirZ = Math.sin(theta);
+      const perpX = -dirZ, perpZ = dirX;
+      for (let s = 0.05; s <= 1.001; s += sStep) {
+        for (let t = -1; t <= 1.001; t += tStep) {
+          const w = 0.13 * size * Math.sin(Math.PI * Math.pow(s, 0.8)) * (1 - 0.35 * s);
+          const r = RR + s * LL;
+          const ruffle = 0.02 * size * Math.sin(s * 7 + p * 2.3 + li * 1.1) * Math.abs(t);
+          let ch, col;
+          if (s < 0.25)      { ch = ':'; col = '#881122'; }
+          else if (s < 0.5)  { ch = '*'; col = '#bb2244'; }
+          else if (s < 0.75) { ch = '#'; col = '#dd3355'; }
+          else               { ch = '@'; col = '#ff5577'; }
+          add(cx + dirX * r + perpX * t * w,
+              cy + curl * s * s + ruffle * 2.5,
+              cz + dirZ * r + perpZ * t * w + ruffle,
+              ch, col);
+        }
+      }
+    }
+  }
+}
+
+// ===== Tulip (finer detail) =====
+function buildTulip(cx, cy, cz, size) {
+  for (let i = 0; i < 80; i++) {
+    const u = Math.random(), v = Math.random();
+    const theta = 2 * Math.PI * u;
+    const phi = Math.acos(2 * v - 1);
+    const r = 0.09 * size;
+    add(cx + r * Math.sin(phi) * Math.cos(theta),
+        cy + r * Math.cos(phi) - 0.14,
+        cz + r * Math.sin(phi) * Math.sin(theta),
+        'o', '#aa8800');
+  }
+  for (let i = 0; i < 6; i++) {
+    const inner = i < 3;
+    const angle = inner
+      ? (i * 2 * Math.PI / 3)
+      : ((i - 3) * 2 * Math.PI / 3 + Math.PI / 3);
+    const dirX = Math.cos(angle), dirZ = Math.sin(angle);
+    const perpX = -dirZ, perpZ = dirX;
+    const Hh = (inner ? 0.68 : 0.60) * size;
+    const Rr = (inner ? 0.17 : 0.22) * size;
+    for (let s = 0.02; s <= 1.001; s += 0.06) {
+      const y = cy + s * Hh;
+      const rad = Rr * Math.sin(Math.PI * Math.min(1, s * 1.15));
+      const width = 0.15 * size * Math.sin(Math.PI * s);
+      for (let t = -1; t <= 1.001; t += 0.20) {
+        const ch = s < 0.35 ? '#' : (s < 0.7 ? '@' : '*');
+        const col = s < 0.35 ? '#cc2266' : (s < 0.7 ? '#ff3377' : '#ff6699');
+        const ruffle = 0.015 * size * Math.sin(s * 6 + i * 2) * Math.abs(t);
+        add(cx + dirX * rad + perpX * t * width,
+            y + ruffle * 1.5,
+            cz + dirZ * rad + perpZ * t * width + ruffle,
+            ch, col);
+      }
+    }
+  }
+}
+
+// ===== Scene composition (no vase — free bouquet) =====
+
+const flowers = [
+  // Hero roses
+  { x:  0.15, z:  0.10, y: 4.60, type: 'rose',  size: 0.90 },
+  { x: -0.45, z: -0.35, y: 4.30, type: 'rose',  size: 0.85 },
+  { x:  0.50, z: -0.55, y: 4.20, type: 'rose',  size: 0.82 },
+  // Medium roses
+  { x:  0.85, z:  0.35, y: 4.05, type: 'rose',  size: 0.78 },
+  { x: -0.85, z:  0.45, y: 3.95, type: 'rose',  size: 0.75 },
+  { x: -0.15, z:  0.85, y: 3.85, type: 'rose',  size: 0.78 },
+  { x:  1.10, z: -0.15, y: 3.85, type: 'rose',  size: 0.72 },
+  { x: -1.10, z: -0.10, y: 3.75, type: 'rose',  size: 0.72 },
+  { x:  0.35, z:  0.95, y: 3.80, type: 'rose',  size: 0.75 },
+  { x: -0.55, z: -0.95, y: 3.65, type: 'rose',  size: 0.72 },
+  // Daisies
+  { x: -1.40, z:  0.25, y: 3.55, type: 'daisy', size: 0.58 },
+  { x:  1.40, z:  0.50, y: 3.55, type: 'daisy', size: 0.58 },
+  { x:  1.00, z: -0.75, y: 3.65, type: 'daisy', size: 0.56 },
+  { x: -0.90, z: -0.85, y: 3.65, type: 'daisy', size: 0.56 },
+  { x:  0.05, z: -1.15, y: 3.75, type: 'daisy', size: 0.58 },
+  { x: -0.20, z:  1.30, y: 3.35, type: 'daisy', size: 0.55 },
+  { x:  1.65, z: -0.10, y: 3.40, type: 'daisy', size: 0.54 },
+  { x: -1.65, z:  0.55, y: 3.35, type: 'daisy', size: 0.54 },
+  { x:  0.60, z:  1.40, y: 3.20, type: 'daisy', size: 0.52 },
+  { x: -0.65, z:  1.45, y: 3.25, type: 'daisy', size: 0.52 },
+  { x:  1.15, z:  1.05, y: 3.30, type: 'daisy', size: 0.50 },
+  { x: -1.20, z: -1.05, y: 3.20, type: 'daisy', size: 0.50 },
+  // Tulips
+  { x:  1.60, z:  0.45, y: 3.50, type: 'tulip', size: 0.62 },
+  { x: -1.55, z:  0.50, y: 3.30, type: 'tulip', size: 0.60 },
+  { x:  0.70, z:  1.15, y: 3.25, type: 'tulip', size: 0.58 },
+  { x: -0.65, z: -1.20, y: 3.35, type: 'tulip', size: 0.58 },
+  { x: -1.35, z: -0.70, y: 3.25, type: 'tulip', size: 0.56 },
+  { x:  1.35, z:  1.10, y: 3.15, type: 'tulip', size: 0.55 },
+  { x:  0.15, z:  1.65, y: 3.05, type: 'tulip', size: 0.52 },
+  { x: -0.15, z: -1.60, y: 3.20, type: 'tulip', size: 0.52 },
+  // Buds
+  { x:  1.85, z:  0.15, y: 3.10, type: 'rose',  size: 0.42 },
+  { x: -1.85, z: -0.15, y: 3.05, type: 'rose',  size: 0.42 },
+  { x:  1.50, z: -0.85, y: 3.10, type: 'rose',  size: 0.42 },
+  { x: -1.65, z: -0.90, y: 3.00, type: 'rose',  size: 0.42 },
+  { x:  1.00, z:  1.60, y: 3.00, type: 'rose',  size: 0.42 },
+  { x: -1.00, z:  1.60, y: 3.05, type: 'rose',  size: 0.42 },
+  { x:  1.85, z:  0.80, y: 2.95, type: 'rose',  size: 0.42 },
+  { x: -1.65, z:  1.20, y: 2.95, type: 'rose',  size: 0.42 },
+  { x:  0.15, z: -1.85, y: 3.10, type: 'rose',  size: 0.42 },
+  { x: -0.45, z: -1.75, y: 3.05, type: 'rose',  size: 0.42 },
+  { x:  1.55, z:  1.30, y: 2.90, type: 'rose',  size: 0.40 },
+  { x: -1.40, z:  1.50, y: 2.95, type: 'rose',  size: 0.40 },
+];
+
+for (const f of flowers) {
+  buildStem(f.x, f.y, f.z);
+  if (f.type === 'daisy')      buildDaisy(f.x, f.y, f.z, f.size);
+  else if (f.type === 'rose')  buildRose(f.x, f.y, f.z, f.size);
+  else if (f.type === 'tulip') buildTulip(f.x, f.y, f.z, f.size);
+
+  const t1 = 0.25 + Math.random() * 0.15;
+  buildLeaf(f.x * t1, 0.5 + (f.y - 0.5) * t1, f.z * t1,
+            Math.random() * Math.PI * 2,
+            0.32 + Math.random() * 0.10,
+            (Math.random() - 0.5) * 0.5);
+  if (Math.random() < 0.8) {
+    const t2 = 0.45 + Math.random() * 0.15;
+    buildLeaf(f.x * t2, 0.5 + (f.y - 0.5) * t2, f.z * t2,
+              Math.random() * Math.PI * 2,
+              0.26 + Math.random() * 0.10,
+              (Math.random() - 0.5) * 0.5);
+  }
+}
+
+// ===== Base foliage rosette (replaces the vase) =====
+for (let i = 0; i < 20; i++) {
+  const a = (i / 20) * Math.PI * 2 + 0.15;
+  const r = 0.10 + Math.random() * 0.22;
+  const y = 1.0 + Math.random() * 0.6;
+  buildLeaf(Math.cos(a) * r, y, Math.sin(a) * r,
+            a, 0.55 + Math.random() * 0.30,
+            (Math.random() - 0.5) * 0.5);
+}
+for (let i = 0; i < 14; i++) {
+  const a = (i / 14) * Math.PI * 2 + Math.random() * 0.5;
+  const r = 0.05 + Math.random() * 0.12;
+  const y = 0.7 + Math.random() * 0.8;
+  buildLeaf(Math.cos(a) * r, y, Math.sin(a) * r,
+            a, 0.35 + Math.random() * 0.25,
+            (Math.random() - 0.5) * 0.6);
+}
+
+console.log('Static points:', pts.length);
+
+// ===== Particles =====
+const particles = [];
+
+function addPetal() {
+  const f = flowers[Math.floor(Math.random() * flowers.length)];
+  particles.push({
+    type: 'petal',
+    x: f.x + (Math.random() - 0.5) * 0.5,
+    y: f.y + (Math.random() - 0.5) * 0.3,
+    z: f.z + (Math.random() - 0.5) * 0.5,
+    vx: (Math.random() - 0.5) * 0.02,
+    vy: -0.012 - Math.random() * 0.02,
+    vz: (Math.random() - 0.5) * 0.02,
+    phase: Math.random() * Math.PI * 2,
+    sway: 0.015 + Math.random() * 0.03,
+    color: Math.random() < 0.4 ? '#ff5577' :
+           Math.random() < 0.5 ? '#ff88aa' : '#ffaacc',
+    ch: Math.random() < 0.5 ? '#' : '@',
+  });
+}
+
+function addPollen() {
+  particles.push({
+    type: 'pollen',
+    x: (Math.random() - 0.5) * 5,
+    y: 2.0 + Math.random() * 3.5,
+    z: (Math.random() - 0.5) * 5,
+    vx: (Math.random() - 0.5) * 0.006,
+    vy: 0.008 + Math.random() * 0.015,
+    vz: (Math.random() - 0.5) * 0.006,
+    phase: Math.random() * Math.PI * 2,
+    color: Math.random() < 0.5 ? '#ffee88' : '#ffdd55',
+  });
+}
+
+function addSparkle() {
+  particles.push({
+    type: 'sparkle',
+    x: (Math.random() - 0.5) * 8,
+    y: Math.random() * 6,
+    z: (Math.random() - 0.5) * 8,
+    vx: (Math.random() - 0.5) * 0.004,
+    vy: (Math.random() - 0.5) * 0.004,
+    vz: (Math.random() - 0.5) * 0.004,
+    phase: Math.random() * Math.PI * 2,
+    color: Math.random() < 0.3 ? '#88ccff' :
+           Math.random() < 0.5 ? '#ffeedd' : '#ffcc88',
+  });
+}
+
+for (let i = 0; i < 240; i++) addPetal();
+for (let i = 0; i < 280; i++) addPollen();
+for (let i = 0; i < 380; i++) addSparkle();
+
+console.log('Particles:', particles.length);
+
+function updateParticles(t) {
+  for (const p of particles) {
+    if (p.type === 'petal') {
+      p.x += p.vx + Math.sin(t * 1.5 + p.phase) * p.sway * 0.02;
+      p.y += p.vy;
+      p.z += p.vz;
+      if (p.y < 0) {
+        const f = flowers[Math.floor(Math.random() * flowers.length)];
+        p.x = f.x + (Math.random() - 0.5) * 0.3;
+        p.y = f.y;
+        p.z = f.z + (Math.random() - 0.5) * 0.3;
+      }
+    } else if (p.type === 'pollen') {
+      p.x += p.vx + Math.sin(t * 2 + p.phase) * 0.01;
+      p.y += p.vy;
+      p.z += p.vz;
+      if (p.y > 6.5) {
+        p.y = 2.0 + Math.random();
+        p.x = (Math.random() - 0.5) * 5;
+        p.z = (Math.random() - 0.5) * 5;
+      }
+    } else {
+      p.x += p.vx; p.y += p.vy; p.z += p.vz;
+      if (p.x > 5)  { p.x = 5;  p.vx *= -1; }
+      if (p.x < -5) { p.x = -5; p.vx *= -1; }
+      if (p.y > 7)  { p.y = 7;  p.vy *= -1; }
+      if (p.y < -1) { p.y = -1; p.vy *= -1; }
+      if (p.z > 5)  { p.z = 5;  p.vz *= -1; }
+      if (p.z < -5) { p.z = -5; p.vz *= -1; }
+    }
+  }
+}
+
+// ===== Buffers =====
+const zbuf   = new Float32Array(W * H);
+const cbuf   = new Array(W * H).fill(' ');
+const colbuf = new Array(W * H).fill('#000');
+
+let angle = 0;
+
+function getWind(p, t) {
+  if (p.y < 0.8) return 0;
+  const amt = Math.min(1, (p.y - 0.8) / 3.5);
+  return Math.sin(t * 0.9 + p.y * 0.5 + p.x * 0.4) * 0.12 * amt;
+}
+
+function render(t) {
+  zbuf.fill(Infinity);
+  cbuf.fill(' ');
+  colbuf.fill('#000');
+
+  const cosA = Math.cos(angle), sinA = Math.sin(angle);
+
+  // --- Static ---
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    let wx = p.x * cosA - p.z * sinA;
+    const wz = p.x * sinA + p.z * cosA;
+    const depth = CAM.z - wz;
+    if (depth < 0.5) continue;
+
+    wx += getWind(p, t);
+
+    const sx = Math.floor(W / 2 + FOCAL * wx / depth);
+    const sy = Math.floor(H / 2 - FOCAL * (p.y - CAM.y) / depth);
+    if (sx < 0 || sx >= W || sy < 0 || sy >= H) continue;
+
+    const idx = sy * W + sx;
+    if (depth >= zbuf[idx]) continue;
+
+    zbuf[idx]   = depth;
+    cbuf[idx]   = p.ch;
+    colbuf[idx] = p.col;
+  }
+
+  // --- Particles ---
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    const wx = p.x * cosA - p.z * sinA;
+    const wz = p.x * sinA + p.z * cosA;
+    const depth = CAM.z - wz;
+    if (depth < 0.5) continue;
+
+    const sx = Math.floor(W / 2 + FOCAL * wx / depth);
+    const sy = Math.floor(H / 2 - FOCAL * (p.y - CAM.y) / depth);
+    if (sx < 0 || sx >= W || sy < 0 || sy >= H) continue;
+
+    const idx = sy * W + sx;
+    if (depth >= zbuf[idx]) continue;
+
+    let ch, col;
+    if (p.type === 'petal') {
+      ch = p.ch; col = p.color;
+    } else if (p.type === 'pollen') {
+      const tw = 0.5 + 0.5 * Math.sin(t * 3 + p.phase);
+      ch = tw > 0.7 ? ':' : (tw > 0.4 ? '.' : ',');
+      col = p.color;
+    } else {
+      const tw = 0.5 + 0.5 * Math.sin(t * 2.5 + p.phase);
+      ch = tw > 0.75 ? ':' : (tw > 0.45 ? '.' : ' ');
+      col = p.color;
+    }
+    if (ch === ' ') continue;
+
+    zbuf[idx]   = depth;
+    cbuf[idx]   = ch;
+    colbuf[idx] = col;
+  }
+
+  // --- Background ---
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // --- Draw ---
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = y * W + x;
+      const ch = cbuf[idx];
+      if (ch === ' ') continue;
+      ctx.fillStyle = colbuf[idx];
+      ctx.fillText(ch, x * CW + CW / 2, y * CH + CH / 2);
+    }
+  }
+}
+
+// ===== Loop =====
+let lastTime = 0;
+const startTime = performance.now();
+function loop(now) {
+  if (now - lastTime < 30) {
+    requestAnimationFrame(loop);
+    return;
+  }
+  lastTime = now;
+  const t = (now - startTime) / 1000;
+  angle += 0.022;
+  updateParticles(t);
+  render(t);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+<button id="music-toggle" style="position:fixed; bottom:20px; right:20px; z-index:100; padding:10px 16px; background:#ff5577; color:#fff; border:none; border-radius:8px; font-size:14px; cursor:pointer;">
+  🔇 Включить звук
+</button>
+
+<script>
+  const audio = document.getElementById('bg-music');
+  const btn = document.getElementById('music-toggle');
+  let musicStarted = false;
+
+  // Функция для запуска музыки
+  function startMusic() {
+    if (musicStarted) return;
+    audio.play().then(() => {
+      musicStarted = true;
+      btn.textContent = '🔊 Выключить звук';
+      btn.style.background = '#2aa044';
+    }).catch(() => {
+      // Если не удалось запустить, ничего не делаем — пользователь нажмёт ещё раз
+    });
+  }
+
+  // Запуск при первом касании экрана (для мобильных устройств)
+  document.body.addEventListener('touchstart', startMusic, { once: true });
+
+  // Запуск при клике на кнопку (для десктопа)
+  btn.addEventListener('click', () => {
+    if (!musicStarted) {
+      startMusic();
+    } else {
+      audio.pause();
+      musicStarted = false;
+      btn.textContent = '🔇 Включить звук';
+      btn.style.background = '#ff5577';
+    }
+  });
+</script>
+</body>
+</html>
